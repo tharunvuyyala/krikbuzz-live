@@ -43,6 +43,7 @@ function broadcast(msg) {
 }
 const state = () => ({ score: C.scoreView(last), open: C.openOver(last), lastSeq: last?.seq || 0 });
 
+const queue = [];
 function tick() {
   const b = C.nextBall(last);
   b.seq = (last?.seq || 0) + 1;
@@ -50,10 +51,14 @@ function tick() {
   if (b.overEnd) run('INSERT OR REPLACE INTO overs SELECT game,innings,over_no,SUM(total) FROM balls WHERE game=? AND innings=? AND over_no=?', b.game, b.innings, b.over);
   last = b;
   broadcast({ ...b, view: C.scoreView(b), open: C.openOver(b) });
-  AI.commentary(b).then(text => {
-    run('UPDATE balls SET commentary=? WHERE seq=?', text, b.seq);
-    broadcast({ type: 'commentary', seq: b.seq, text });
-  }).catch(console.error);
+  if (clients.size) queue.push(b);
+  if (queue.length >= 8) {
+    const batch = queue.splice(0);
+    AI.commentary(batch).then(lines => lines.forEach((text, i) => {
+      run('UPDATE balls SET commentary=? WHERE seq=?', text, batch[i].seq);
+      broadcast({ type: 'commentary', seq: batch[i].seq, text });
+    })).catch(console.error);
+  }
 }
 
 function leaderboard() {
