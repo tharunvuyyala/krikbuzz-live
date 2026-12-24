@@ -48,8 +48,9 @@ function ball(b) {
   const key = `${b.game}-${b.innings}-${b.over}`;
   if (key !== current) { current = key; $('#over').replaceChildren(); }
   const dot = el('span', mark); if (b.wicket || b.runs >= 4) dot.className = 'big'; $('#over').append(dot);
-  const li = el('li', `${b.over}.${b.ball} [${mark}] ${b.commentary || `${b.bowler} to ${b.batter}`}`);
-  li.id = 'b' + b.seq; li.dataset.p = `${b.over}.${b.ball} [${mark}] `;
+  const label = `${b.over - 1}.${b.ball} [${mark}] `;
+  const li = el('li', label + (b.commentary || `${b.bowler} to ${b.batter}`));
+  li.id = 'b' + b.seq; li.dataset.p = label;
   $('#feed').prepend(li); while ($('#feed').children.length > 60) $('#feed').lastChild.remove();
 }
 function say(c) { $('#chat').append(el('li', `${c.name}: ${c.text}`)); $('#chat').scrollTop = 1e9; }
