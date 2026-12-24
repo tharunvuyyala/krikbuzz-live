@@ -6,8 +6,9 @@ async function llm(system, user) {
     const r = await fetch(LLM_URL, { method: 'POST', signal: AbortSignal.timeout(4000),
       headers: { Authorization: `Bearer ${LLM_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: LLM_MODEL, temperature: 0.2, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) });
-    return r.ok ? (await r.json()).choices[0].message.content.trim() : null;
-  } catch { return null; }
+    if (!r.ok) { console.log('LLM error', r.status, (await r.text()).slice(0, 300)); return null; }
+    return (await r.json()).choices[0].message.content.trim();
+  } catch (e) { console.log('LLM failed', e.message); return null; }
 }
 
 const template = b => `${b.bowler} to ${b.batter}: ${b.wicket ? 'OUT, wicket falls!' : b.extra === 'wd' ? 'wide.' : b.extra === 'nb' ? `no-ball, ${b.runs} off the bat.` : b.runs === 6 ? 'SIX!' : b.runs === 4 ? 'FOUR!' : `${b.runs} run(s).`}`;
