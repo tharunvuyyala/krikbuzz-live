@@ -3,7 +3,7 @@ async function llm(system, user) {
   const { LLM_URL, LLM_KEY, LLM_MODEL } = process.env;
   if (!LLM_KEY) return null;
   try {
-    const r = await fetch(LLM_URL, { method: 'POST', signal: AbortSignal.timeout(4000),
+    const r = await fetch(LLM_URL, { method: 'POST', signal: AbortSignal.timeout(10000),
       headers: { Authorization: `Bearer ${LLM_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: LLM_MODEL, temperature: 0.2, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) });
     if (!r.ok) { console.log('LLM error', r.status, (await r.text()).slice(0, 300)); return null; }
@@ -12,10 +12,12 @@ async function llm(system, user) {
 }
 
 const template = b => `${b.bowler} to ${b.batter}: ${b.wicket ? 'OUT, wicket falls!' : b.extra === 'wd' ? 'wide.' : b.extra === 'nb' ? `no-ball, ${b.runs} off the bat.` : b.runs === 6 ? 'SIX!' : b.runs === 4 ? 'FOUR!' : `${b.runs} run(s).`}`;
-async function commentary(b) {
-  const data = { batter: b.batter, bowler: b.bowler, runsOffBat: b.runs, extra: b.extra, wicket: b.wicket };
-  const t = await llm('Write one short line of cricket commentary using only this JSON. No statistics, no numbers, no invented shot, fielder or dismissal type.', JSON.stringify(data));
-  return t && !/\d/.test(t) && t.length < 160 ? t : template(b);
+async function commentary(balls) {
+  const data = balls.map(b => ({ batter: b.batter, bowler: b.bowler, runsOffBat: b.runs, extra: b.extra, wicket: b.wicket }));
+  const t = await llm('Write one short line of cricket commentary for each item in this JSON array. Reply only with a JSON array of strings in the same order. No numbers, statistics, invented shots, fielders or dismissal types.', JSON.stringify(data));
+  let lines = [];
+  try { lines = JSON.parse(t.replace(/```json|```/g, '')); } catch {}
+  return balls.map((b, i) => typeof lines[i] === 'string' && !/\d/.test(lines[i]) && lines[i].length < 160 ? lines[i] : template(b));
 }
 
 const BAD = /\b(idiot|moron|stupid|bastard|asshole|fuck\w*|shit|chutiya|madarchod|bhenchod|bhosdi\w*|gandu|harami)\b/i;
