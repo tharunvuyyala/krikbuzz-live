@@ -14,6 +14,8 @@ npm start
 
 Open `http://localhost:3000`. The simulator emits a ball every two seconds. By default SQLite writes to `krikbuzz.db`; set `DB_PATH=:memory:` for an ephemeral local run.
 
+For local environment variables, copy `.env.example` to `.env`, fill in only the values you need, and start with `node --env-file=.env server.js`. Do not commit `.env`. Railway variables are configured in the Railway dashboard; `npm start` is used there.
+
 ## Configuration
 
 Configure these as environment variables in the host (Railway, for example); never put API keys, passwords, or production secrets in source control.
@@ -76,6 +78,29 @@ Deploy one instance on a host that supports WebSockets and attach persistent sto
 
 `node load.js http://localhost:3000` opens 50 WebSocket clients for 20 seconds and reports connections, complete ball deliveries (excluding the final potentially in-flight ball), and delivery spread. Only run this against deployments you own or are authorized to test. This is a small smoke check, not a capacity benchmark.
 
-## AI authorship
+## Manual test accounts
 
-AI assistants wrote application code and documentation for this project. Review and test changes before relying on them in production.
+No shared test credentials are committed. `npm test` creates temporary accounts with generated passwords in an in-memory database. To manually test a fan account, use **Sign up** in the app. Admin-only simulation requires setting `ADMIN_EMAIL` and `ADMIN_PASSWORD` in a private local or Railway environment before startup. Do not put test or production passwords in this repository.
+
+## Feature status
+
+| Feature | Status |
+| --- | --- |
+| Simulated live score, ball feed, chat, predictions, and leaderboard | Implemented |
+| WebSocket replay and reconnect | Implemented and tested |
+| AI commentary | Requires a valid LLM configuration; jobs persist and back off on failures |
+| Chat moderation | Local rules always run; LLM moderation is optional. The local rules are not comprehensive |
+| Ask the match | Fixed supported intents; answer numbers are computed from stored balls |
+| Innings summaries | Stored with three code-computed highlights; AI descriptions fall back to deterministic text |
+| Voice input | Uses browser SpeechRecognition when supported and permission is granted; typing remains available |
+| Multi-instance / Redis | Not implemented |
+| Manual screen-reader verification | Not completed |
+
+## AI usage log
+
+* **Coding assistance:** AI assistants helped write and revise application code, tests, and documentation. The project owner provided requirements and stepwise feedback.
+* **Runtime LLM features (optional):** the configured provider receives ball data for commentary, chat text for moderation, questions for intent classification, and computed highlight facts for summary descriptions.
+* **Grounding:** scoring and displayed numeric answers/highlights are computed by application code. The LLM does not calculate those numbers.
+* **Fallbacks:** when the LLM is unavailable, local chat rules and deterministic summary descriptions remain available; commentary jobs stay queued until the provider is available.
+
+Review the implementation and test it before relying on it in production.

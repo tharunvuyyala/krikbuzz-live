@@ -8,10 +8,24 @@ server.js (one Node process)
   |- cricket.js  pure simulation, scoring, prediction, and innings-stat helpers
   |- ai.js       optional LLM requests, local moderation fallback, grounded answers
   |- node:sqlite users, balls, overs, predictions, chat,
-                  commentary_jobs, summary_jobs, innings_summaries
+                  commentary_jobs, commentary_state, summary_jobs, innings_summaries
 ```
 
 Node.js 22.13+ supplies `node:sqlite`; `ws` is the only external runtime dependency. HTTP and WebSocket traffic share the same server. When run directly, the process emits a simulated ball every two seconds.
+
+## SQLite data model
+
+| Table | Key fields and purpose |
+| --- | --- |
+| `users` | `id` primary key; unique `email`; `name`, scrypt `pass` hash, and `role` (`fan` or `admin`). |
+| `balls` | `seq` primary key; `game`, `innings`, `over_no`, `total`, JSON `data`, nullable `commentary`. The sequence supports replay. |
+| `overs` | Composite primary key `(game, innings, over_no)`; completed-over `runs` used for prediction scoring. |
+| `predictions` | `(uid, game, innings, over_no)` unique constraint; stores the user's `bucket`. |
+| `chat` | `id` primary key; `uid`, display `name`, `text`, and timestamp `ts`. |
+| `commentary_jobs` | Ball `seq` primary key with per-job `attempts` and `next_attempt`; failed work remains queued. |
+| `commentary_state` | Singleton row (`id=1`) with shared retry `attempts` and `next_attempt`, preventing fresh jobs from bypassing LLM backoff. |
+| `summary_jobs` | Composite primary key `(game, innings)` with retry state for unfinished summaries. |
+| `innings_summaries` | Composite primary key `(game, innings)`; serialized summary `data` and `created_at`. |
 
 ## Ball and commentary flow
 
