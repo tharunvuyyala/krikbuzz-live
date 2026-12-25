@@ -34,8 +34,17 @@ test('Ask uses exact supported question rules before LLM classification', async 
     };
   };
   try {
-    assert.equal((await AI.classify('Who is top scorer?')).intent, 'top_scorer');
-    assert.equal((await AI.classify('Who is the top scorer?')).intent, 'top_scorer');
+    const supported = [
+      ['Who is top scorer?', 'top_scorer'],
+      ['Who is the top scorer?', 'top_scorer'],
+      ['Who is top run scorer?', 'top_scorer'],
+      ['Who is the top run scorer?', 'top_scorer'],
+      ['Who is top wicket taker?', 'top_wicket_taker'],
+      ['Who is the top wicket-taker?', 'top_wicket_taker'],
+      ['Who has the most wickets?', 'top_wicket_taker']
+    ];
+    for (const [question, intent] of supported)
+      assert.equal((await AI.classify(question)).intent, intent, question);
     assert.equal(requests, 0);
   } finally {
     global.fetch = originalFetch;

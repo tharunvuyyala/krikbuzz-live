@@ -116,9 +116,12 @@ async function isAbusive(text) {
 // The model only CHOOSES a query. Every number in an answer is computed by code.
 const INTENTS = ['score','top_scorer','top_wicket_taker','player_runs','target','sixes','fours','unknown'];
 function rules(q) {
-  const s = q.toLowerCase().replace(/[?.!]/g, '').trim();
-  const table = { score: /^(what is |whats |what's )?(the )?(current )?(score|run rate)$/, top_scorer: /^who is (the )?top scorer$/,
-    top_wicket_taker: /^who (is the top wicket[- ]taker|has (the )?most wickets)$/, target: /^what is the target$/,
+  const s = q.toLowerCase().replace(/[-_]+/g, ' ').replace(/[?.!]/g, '').replace(/\s+/g, ' ').trim();
+  const table = {
+    score: /^(what is |whats |what's )?(the )?(current )?(score|run rate)$/,
+    top_scorer: /^(who is|who's|whos) (the )?(top|leading|highest) (run )?scorer$|^who scored (the )?most runs$/,
+    top_wicket_taker: /^(who is|who's|whos) (the )?(top|leading) wicket taker$|^(who has|who took) (the )?most wickets$/,
+    target: /^what is the target$/,
     sixes: /^how many sixes$/, fours: /^how many fours$/ };
   const hit = Object.keys(table).find(k => table[k].test(s));
   if (hit) return { intent: hit };
