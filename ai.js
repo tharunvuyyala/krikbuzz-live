@@ -27,6 +27,10 @@ async function requestLLM(system, user) {
   if (typeof content !== 'string') throw new Error('LLM response did not contain message text');
   return content.trim();
 }
+function retryDelay(attempt, retryAfterMs = 0) {
+  const exponential = Math.min(1000 * (2 ** Math.min(attempt - 1, 8)), 300000);
+  return Math.max(exponential, retryAfterMs || 0);
+}
 async function llm(system, user) {
   try { return await requestLLM(system, user); } catch { return null; }
 }
@@ -150,4 +154,4 @@ function answer({ intent, player }, balls, view) {
   const found = Object.keys(runs).filter(n => player && n.toLowerCase().includes(String(player).toLowerCase()));
   return found.length === 1 ? `${found[0]} has scored ${runs[found[0]]} runs.` : REFUSE;
 }
-module.exports = { commentary, commentaryBatch, inningsSummary, isAbusive, offlineModeration, classify, rules, answer };
+module.exports = { commentary, commentaryBatch, inningsSummary, isAbusive, offlineModeration, classify, rules, answer, retryDelay };

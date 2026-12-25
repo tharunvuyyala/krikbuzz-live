@@ -12,9 +12,11 @@ CREATE TABLE IF NOT EXISTS overs(game INT, innings INT, over_no INT, runs INT, P
 CREATE TABLE IF NOT EXISTS predictions(uid INT, game INT, innings INT, over_no INT, bucket TEXT, UNIQUE(uid,game,innings,over_no));
 CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY, uid INT, name TEXT, text TEXT, ts INT);
 CREATE TABLE IF NOT EXISTS commentary_jobs(seq INTEGER PRIMARY KEY, attempts INT NOT NULL DEFAULT 0, next_attempt INT NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS commentary_state(id INTEGER PRIMARY KEY CHECK(id=1), attempts INT NOT NULL DEFAULT 0, next_attempt INT NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS innings_summaries(game INT, innings INT, data TEXT NOT NULL, created_at INT NOT NULL, PRIMARY KEY(game,innings));
 CREATE TABLE IF NOT EXISTS summary_jobs(game INT, innings INT, attempts INT NOT NULL DEFAULT 0, next_attempt INT NOT NULL DEFAULT 0, PRIMARY KEY(game,innings));
-INSERT OR IGNORE INTO commentary_jobs(seq) SELECT seq FROM balls WHERE commentary IS NULL;`);
+INSERT OR IGNORE INTO commentary_jobs(seq) SELECT seq FROM balls WHERE commentary IS NULL;
+INSERT OR IGNORE INTO commentary_state(id) VALUES(1);`);
 const run = (q, ...a) => db.prepare(q).run(...a), all = (q, ...a) => db.prepare(q).all(...a), get = (q, ...a) => db.prepare(q).get(...a);
 
 const fail = (status, error) => { throw Object.assign(new Error(error), { status }); };
@@ -47,6 +49,7 @@ function broadcast(msg) {
 }
 const state = () => ({ score: C.scoreView(last), open: C.openOver(last), lastSeq: last?.seq || 0 });
 
+const COMMENTARY_BATCH_DELAY_MS = 4000;
 let commentaryRunning = false, commentaryTimer = null;
 function scheduleCommentary(delay = 0) {
   if (commentaryTimer) return;
@@ -117,6 +120,11 @@ async function drainCommentary() {
   commentaryRunning = true;
   try {
     const now = Date.now();
+    const retry = get('SELECT attempts,next_attempt FROM commentary_state WHERE id=1');
+    if (retry.next_attempt > now) {
+      scheduleCommentary(retry.next_attempt - now);
+      return;
+    }
     const jobs = all(`SELECT j.seq,j.attempts,b.data FROM commentary_jobs j
       JOIN balls b USING(seq) WHERE j.next_attempt<=? ORDER BY j.seq LIMIT 8`, now);
     if (!jobs.length) {
@@ -132,19 +140,22 @@ async function drainCommentary() {
         run('DELETE FROM commentary_jobs WHERE seq=?', result.seq);
         broadcast({ type: 'commentary', seq: result.seq, text: result.text });
       }
+      run('UPDATE commentary_state SET attempts=0,next_attempt=0 WHERE id=1');
     } catch (error) {
-      console.error('Commentary batch failed:', error);
+      console.error('Commentary batch failed:', error.status || error.message);
+      const attempt = retry.attempts + 1;
+      const delay = AI.retryDelay(attempt, error.retryAfterMs);
+      const nextAttempt = Date.now() + delay;
+      run('UPDATE commentary_state SET attempts=?,next_attempt=? WHERE id=1', attempt, nextAttempt);
       for (const job of jobs) {
-        const attempt = job.attempts + 1;
-        const exponential = Math.min(1000 * (2 ** Math.min(attempt - 1, 8)), 300000);
-        const delay = Math.max(exponential, error.retryAfterMs || 0);
         run('UPDATE commentary_jobs SET attempts=?,next_attempt=? WHERE seq=?',
-          attempt, Date.now() + delay, job.seq);
+          job.attempts + 1, nextAttempt, job.seq);
       }
+      scheduleCommentary(delay);
     }
   } finally {
     commentaryRunning = false;
-    if (all('SELECT 1 FROM commentary_jobs LIMIT 1').length) scheduleCommentary(0);
+    if (all('SELECT 1 FROM commentary_jobs LIMIT 1').length) scheduleCommentary(COMMENTARY_BATCH_DELAY_MS);
   }
 }
 
@@ -164,7 +175,7 @@ function tick() {
   }
   last = b;
   broadcast({ ...b, view: C.scoreView(b), open: C.openOver(b) });
-  scheduleCommentary();
+  scheduleCommentary(COMMENTARY_BATCH_DELAY_MS);
   if (b.end) scheduleSummary();
 }
 
@@ -270,4 +281,4 @@ if (require.main === module) {
   scheduleSummary();
   setInterval(tick, 2000);
 }
-module.exports = { server, tick };
+module.exports = { server, tick, drainCommentary };

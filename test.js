@@ -54,6 +54,10 @@ test('Ask uses exact supported question rules before LLM classification', async 
   }
 });
 test('commentary batches validate every ball and expose retry timing', async () => {
+  assert.equal(AI.retryDelay(1), 1000);
+  assert.equal(AI.retryDelay(3), 4000);
+  assert.equal(AI.retryDelay(9), 256000);
+  assert.equal(AI.retryDelay(2, 10000), 10000);
   const originalFetch = global.fetch, originalEnv = { LLM_KEY: process.env.LLM_KEY, LLM_URL: process.env.LLM_URL, LLM_MODEL: process.env.LLM_MODEL };
   process.env.LLM_KEY = 'test-key'; process.env.LLM_URL = 'https://llm.invalid'; process.env.LLM_MODEL = 'test';
   try {

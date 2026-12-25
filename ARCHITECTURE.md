@@ -18,7 +18,7 @@ Node.js 22.13+ supplies `node:sqlite`; `ws` is the only external runtime depende
 1. `cricket.nextBall` produces the next ball and updated score.
 2. `server.tick` starts a SQLite transaction, inserts the ball and its commentary job, queues an innings summary if the ball ends the innings, updates completed-over totals, and commits.
 3. After commit, the server updates in-memory `last` and broadcasts the ball. AI work never blocks this broadcast.
-4. A background worker processes up to 8 queued commentary balls per LLM request. Success stores each line and sends a separate `commentary` WebSocket event. A failed or invalid batch stays queued with retry timing; exponential delay starts at one second and caps at 256 seconds, while a longer provider `Retry-After` delay is honored. Provider requests time out after four seconds.
+4. The worker allows a 4-second collection window (up to 8 balls per request). Success stores each line and sends a separate `commentary` WebSocket event. A failed or invalid batch stays queued; a SQLite-backed global cooldown prevents new balls from bypassing backoff. Delay starts at one second, doubles to a 256-second cap, and honors a longer provider `Retry-After`. Provider requests time out after four seconds.
 
 Commentary requests use only the stored ball's players, runs, extra, and wicket flag; the generated line is rejected if it contains digits or exceeds the length limit. A missing LLM configuration leaves the durable jobs queued rather than generating AI text. Set a valid provider configuration to drain the queue.
 
