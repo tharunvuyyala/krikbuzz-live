@@ -10,7 +10,11 @@ CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, email TEXT UNIQUE, name
 CREATE TABLE IF NOT EXISTS balls(seq INTEGER PRIMARY KEY, game INT, innings INT, over_no INT, total INT, data TEXT, commentary TEXT);
 CREATE TABLE IF NOT EXISTS overs(game INT, innings INT, over_no INT, runs INT, PRIMARY KEY(game,innings,over_no));
 CREATE TABLE IF NOT EXISTS predictions(uid INT, game INT, innings INT, over_no INT, bucket TEXT, UNIQUE(uid,game,innings,over_no));
-CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY, uid INT, name TEXT, text TEXT, ts INT);`);
+CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY, uid INT, name TEXT, text TEXT, ts INT);
+CREATE TABLE IF NOT EXISTS commentary_jobs(seq INTEGER PRIMARY KEY, attempts INT NOT NULL DEFAULT 0, next_attempt INT NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS innings_summaries(game INT, innings INT, data TEXT NOT NULL, created_at INT NOT NULL, PRIMARY KEY(game,innings));
+CREATE TABLE IF NOT EXISTS summary_jobs(game INT, innings INT, attempts INT NOT NULL DEFAULT 0, next_attempt INT NOT NULL DEFAULT 0, PRIMARY KEY(game,innings));
+INSERT OR IGNORE INTO commentary_jobs(seq) SELECT seq FROM balls WHERE commentary IS NULL;`);
 const run = (q, ...a) => db.prepare(q).run(...a), all = (q, ...a) => db.prepare(q).all(...a), get = (q, ...a) => db.prepare(q).get(...a);
 
 const fail = (status, error) => { throw Object.assign(new Error(error), { status }); };
@@ -43,22 +47,125 @@ function broadcast(msg) {
 }
 const state = () => ({ score: C.scoreView(last), open: C.openOver(last), lastSeq: last?.seq || 0 });
 
-const queue = [];
+let commentaryRunning = false, commentaryTimer = null;
+function scheduleCommentary(delay = 0) {
+  if (commentaryTimer) return;
+  commentaryTimer = setTimeout(() => {
+    commentaryTimer = null;
+    drainCommentary();
+  }, delay);
+  commentaryTimer.unref?.();
+}
+let summaryRunning = false, summaryTimer = null;
+function scheduleSummary(delay = 0) {
+  if (summaryTimer) return;
+  summaryTimer = setTimeout(() => {
+    summaryTimer = null;
+    drainSummaries();
+  }, delay);
+  summaryTimer.unref?.();
+}
+function highlightLines(facts, notes) {
+  const byKey = new Map(notes.map(n => [n.key, n.text]));
+  return facts.highlights.map(h => {
+    if (h.key === 'top_scorer')
+      return { title: `Top scorer: ${h.player} - ${h.value} runs`, detail: byKey.get(h.key) };
+    if (h.key === 'top_wicket_taker')
+      return { title: h.player ? `Top wicket-taker: ${h.player} - ${h.value} wickets` : 'No wickets fell', detail: byKey.get(h.key) };
+    return { title: `Highest-scoring over: ${h.over} - ${h.value} runs`, detail: byKey.get(h.key) };
+  });
+}
+async function drainSummaries() {
+  if (summaryRunning) return;
+  summaryRunning = true;
+  try {
+    const now = Date.now();
+    const jobs = all('SELECT * FROM summary_jobs WHERE next_attempt<=? ORDER BY game,innings LIMIT 1', now);
+    if (!jobs.length) {
+      const next = get('SELECT MIN(next_attempt) AS at FROM summary_jobs')?.at;
+      if (next !== null && next !== undefined) scheduleSummary(Math.max(0, next - now));
+      return;
+    }
+    const job = jobs[0];
+    const balls = all('SELECT * FROM balls WHERE game=? AND innings=? ORDER BY seq', job.game, job.innings).map(parse);
+    try {
+      const facts = C.inningsHighlights(balls);
+      const notes = await AI.inningsSummary(facts);
+      const summary = {
+        game: facts.game, innings: facts.innings, team: facts.team,
+        score: `${facts.runs}/${facts.wickets}`, overs: facts.overs,
+        highlights: highlightLines(facts, notes)
+      };
+      run('INSERT OR REPLACE INTO innings_summaries(game,innings,data,created_at) VALUES(?,?,?,?)',
+        job.game, job.innings, JSON.stringify(summary), Date.now());
+      run('DELETE FROM summary_jobs WHERE game=? AND innings=?', job.game, job.innings);
+      broadcast({ type: 'innings_summary', summary });
+    } catch (error) {
+      console.error('Innings summary failed:', error);
+      const attempt = job.attempts + 1;
+      run('UPDATE summary_jobs SET attempts=?,next_attempt=? WHERE game=? AND innings=?',
+        attempt, Date.now() + Math.min(1000 * (2 ** Math.min(attempt - 1, 8)), 300000),
+        job.game, job.innings);
+    }
+  } finally {
+    summaryRunning = false;
+    if (all('SELECT 1 FROM summary_jobs LIMIT 1').length) scheduleSummary(0);
+  }
+}
+async function drainCommentary() {
+  if (commentaryRunning || !process.env.LLM_KEY) return;
+  commentaryRunning = true;
+  try {
+    const now = Date.now();
+    const jobs = all(`SELECT j.seq,j.attempts,b.data FROM commentary_jobs j
+      JOIN balls b USING(seq) WHERE j.next_attempt<=? ORDER BY j.seq LIMIT 8`, now);
+    if (!jobs.length) {
+      const next = get('SELECT MIN(next_attempt) AS at FROM commentary_jobs')?.at;
+      if (next !== null && next !== undefined) scheduleCommentary(Math.max(0, next - now));
+      return;
+    }
+    const balls = jobs.map(r => ({ ...JSON.parse(r.data), seq: r.seq }));
+    try {
+      const results = await AI.commentaryBatch(balls);
+      for (const result of results) {
+        run('UPDATE balls SET commentary=? WHERE seq=?', result.text, result.seq);
+        run('DELETE FROM commentary_jobs WHERE seq=?', result.seq);
+        broadcast({ type: 'commentary', seq: result.seq, text: result.text });
+      }
+    } catch (error) {
+      console.error('Commentary batch failed:', error);
+      for (const job of jobs) {
+        const attempt = job.attempts + 1;
+        const exponential = Math.min(1000 * (2 ** Math.min(attempt - 1, 8)), 300000);
+        const delay = Math.max(exponential, error.retryAfterMs || 0);
+        run('UPDATE commentary_jobs SET attempts=?,next_attempt=? WHERE seq=?',
+          attempt, Date.now() + delay, job.seq);
+      }
+    }
+  } finally {
+    commentaryRunning = false;
+    if (all('SELECT 1 FROM commentary_jobs LIMIT 1').length) scheduleCommentary(0);
+  }
+}
+
 function tick() {
   const b = C.nextBall(last);
   b.seq = (last?.seq || 0) + 1;
-  run('INSERT INTO balls(seq,game,innings,over_no,total,data) VALUES(?,?,?,?,?,?)', b.seq, b.game, b.innings, b.over, b.total, JSON.stringify(b));
-  if (b.overEnd) run('INSERT OR REPLACE INTO overs SELECT game,innings,over_no,SUM(total) FROM balls WHERE game=? AND innings=? AND over_no=?', b.game, b.innings, b.over);
+  db.exec('BEGIN');
+  try {
+    run('INSERT INTO balls(seq,game,innings,over_no,total,data) VALUES(?,?,?,?,?,?)', b.seq, b.game, b.innings, b.over, b.total, JSON.stringify(b));
+    run('INSERT INTO commentary_jobs(seq) VALUES(?)', b.seq);
+    if (b.end) run('INSERT OR IGNORE INTO summary_jobs(game,innings) VALUES(?,?)', b.game, b.innings);
+    if (b.overEnd) run('INSERT OR REPLACE INTO overs SELECT game,innings,over_no,SUM(total) FROM balls WHERE game=? AND innings=? AND over_no=?', b.game, b.innings, b.over);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
   last = b;
   broadcast({ ...b, view: C.scoreView(b), open: C.openOver(b) });
-  if (clients.size) queue.push(b);
-  if (queue.length >= 8) {
-    const batch = queue.splice(0);
-    AI.commentary(batch).then(lines => lines.forEach((text, i) => {
-      run('UPDATE balls SET commentary=? WHERE seq=?', text, batch[i].seq);
-      broadcast({ type: 'commentary', seq: batch[i].seq, text });
-    })).catch(console.error);
-  }
+  scheduleCommentary();
+  if (b.end) scheduleSummary();
 }
 
 function leaderboard() {
@@ -73,6 +180,10 @@ function leaderboard() {
 async function route(req, url, body) {
   const path = url.pathname, m = path.match(/^\/api\/matches\/([^/]+)\/(\w+)$/), is = (method, p) => req.method === method && path === p;
   if (is('GET', '/api/health')) return { status: 'ok' };
+  if (is('GET', '/api/auth/me')) {
+    const user = auth(req);
+    return { user: { id: user.id, email: user.email, name: user.name, role: user.role } };
+  }
   if (is('POST', '/api/auth/signup') || is('POST', '/api/auth/login')) {
     limit('auth:' + req.socket.remoteAddress, 100, 60000);
     const { email, password, name } = body, mail = String(email || '').trim().toLowerCase();
@@ -87,6 +198,8 @@ async function route(req, url, body) {
     return { token: token(u.id), user: { id: u.id, email: u.email, name: u.name, role: u.role } };
   }
   if (is('GET', '/api/matches')) return { matches: [{ id: 'demo', teams: C.TEAMS.map(t => t.name), status: 'live', ...state() }] };
+  if (is('GET', '/api/matches/demo/summaries'))
+    return { summaries: all('SELECT data FROM innings_summaries ORDER BY game,innings').map(r => JSON.parse(r.data)) };
   if (!m || m[1] !== 'demo') fail(404, 'Not found');
   const action = `${req.method} ${m[2]}`;
   if (action === 'GET balls') return { balls: since(Number(url.searchParams.get('since')) || 0) };
@@ -153,6 +266,8 @@ wss.on('connection', (ws, req) => {
 
 if (require.main === module) {
   server.listen(process.env.PORT || 3000, () => console.log('Krikbuzz Live is up'));
+  scheduleCommentary();
+  scheduleSummary();
   setInterval(tick, 2000);
 }
 module.exports = { server, tick };

@@ -1,19 +1,81 @@
 # Krikbuzz Live
 
-## Run
-    npm install && npm test && npm start     # Node 22.13+, http://localhost:3000
+A single-process Node.js cricket score simulator and fan app. It uses HTTP, WebSockets, SQLite, and an optional OpenAI-compatible LLM service.
 
-Environment: `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DB_PATH`, `PORT`, and for AI `LLM_URL` (full chat-completions URL), `LLM_KEY`, `LLM_MODEL`.
-Without an LLM key: template commentary, word-list moderation, strict-pattern Q&A.
+## Run locally
 
-Deploy as ONE instance on a host that supports WebSockets, with a persistent disk for `DB_PATH`.
+Requirements: Node.js 22.13 or newer.
 
-## Walkthrough notes
-**Missed balls:** every ball is stored with `seq`. The client reconnects with its last `seq`; the server replays newer rows and subscribes the socket in the same synchronous block, so there is no gap. The client drops duplicates.
+```sh
+npm ci
+npm test
+npm start
+```
 
-**Invented stats:** the LLM only picks a query from a fixed list; code computes every number. Commentary containing digits is replaced by a template. Limits: the model can pick the wrong query, and commentary wording is not fact-checked beyond that.
+Open `http://localhost:3000`. The simulator emits a ball every two seconds. By default SQLite writes to `krikbuzz.db`; set `DB_PATH=:memory:` for an ephemeral local run.
 
-**At 100,000 fans:** first the single Node process (fan-out, sockets, memory, egress); also reconnect storms replaying from SQLite on the same thread. Next steps: several WebSocket nodes fed by Redis pub/sub, one separate simulator, Postgres, a recent-ball cache, jittered reconnects, and Redis-backed rate limits.
+## Configuration
 
-## Not done
-Redis scaling (G1), innings summary (G2), bonus features. Moderation falls back to the word list if the LLM is down. A token is held in memory only, so reload logs you out.
+Configure these as environment variables in the host (Railway, for example); never put API keys, passwords, or production secrets in source control.
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | HTTP/WebSocket listen port; defaults to `3000`. |
+| `DB_PATH` | SQLite file path; defaults to `krikbuzz.db`. Use a persistent Railway volume for deployed data. |
+| `JWT_SECRET` | Stable signing secret for one-day login tokens. If omitted, a random secret is created at startup, invalidating existing tokens on restart. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Create the initial admin account when both are set. The password must be 6-100 characters. |
+| `LLM_URL` | Full OpenAI-compatible chat-completions endpoint. |
+| `LLM_KEY` | LLM provider API key. |
+| `LLM_MODEL` | Model name expected by that endpoint. |
+
+LLM requests time out after four seconds. Generated AI commentary and LLM-assisted moderation require a working provider configuration. Without `LLM_KEY`, commentary jobs remain stored and do not drain, moderation uses local rules only, Ask falls back to strict question patterns, and innings summaries use deterministic descriptions. Keep the provider key outside the repository.
+
+## API and live updates
+
+Public read endpoints:
+
+* `GET /api/health`
+* `GET /api/matches`
+* `GET /api/matches/demo/balls?since=<seq>`
+* `GET /api/matches/demo/leaderboard`
+* `GET /api/matches/demo/summaries`
+
+Account endpoints:
+
+* `POST /api/auth/signup` and `POST /api/auth/login` return a one-day bearer token.
+* `GET /api/auth/me` validates the bearer token and returns the current user.
+
+Authenticated match actions:
+
+* `POST /api/matches/demo/predictions`
+* `POST /api/matches/demo/chat`
+* `POST /api/matches/demo/ask`
+* `POST /api/matches/demo/simulate` (admins only)
+
+The browser connects to `/ws?matchId=demo&since=<seq>`. It receives stored balls after that sequence, then a state message. New balls, chat, delayed commentary, and saved innings summaries are sent as WebSocket events. Reconnect replay uses SQLite sequence numbers; the UI also drops duplicate balls.
+
+## Current limits
+
+* Signup and login share an in-memory per-IP limit of 100 requests per minute. Chat and Ask each allow 5 requests per user per 10 seconds. These limits reset on restart and are not shared across instances.
+* Passwords must be 6-100 characters; display names are limited to 40 characters. Chat messages are 1-300 characters and Ask questions are 1-200 characters.
+* HTTP request bodies are limited to 4,096 JavaScript string code units. WebSocket payloads are limited to 1 KiB. A socket is terminated when its buffered output exceeds 1 MB.
+* A client receives up to 30 recent chat entries at connection. The browser displays up to 60 balls in its feed.
+* Commentary requests batch up to 8 balls. Failed requests stay queued; retries start at one second, double to a 256-second cap, and honor a longer `Retry-After` for 429 responses. The queue is on the SQLite database, so use persistent storage. If no LLM key is configured, the commentary worker waits and the queue does not drain.
+* Chat's local fallback checks known English/Hindi terms, obfuscations, and selected threats/hate phrases; it is not comprehensive or context-aware. If the LLM is missing or unavailable, messages not caught by those rules are allowed. An LLM can improve moderation only when configured and available.
+* Summary jobs are stored in SQLite and retry local processing failures with exponential backoff capped at 300 seconds. LLM failure normally produces deterministic descriptions instead of blocking the summary.
+* Ask supports a fixed set of current-match questions. Code computes all answer numbers from stored balls; an LLM may choose an intent but cannot calculate the result. It can still choose the wrong supported intent.
+* Voice input depends on browser speech-recognition support and microphone permission. Typing remains available.
+
+## Deploy and scale
+
+Deploy one instance on a host that supports WebSockets and attach persistent storage for `DB_PATH`. The simulator, SQLite access, rate limits, job workers, and socket fan-out all run in one Node process. This design is not horizontally scalable: multiple instances would have separate in-memory state and limits. Redis pub/sub, shared rate limiting, and a shared database are not implemented.
+
+## Tests and load check
+
+`npm test` runs Node's built-in test runner, including API/auth/role, scoring, prediction, moderation, chat-limit, Ask, and WebSocket replay checks.
+
+`node load.js http://localhost:3000` opens 50 WebSocket clients for 20 seconds and reports connections, complete ball deliveries (excluding the final potentially in-flight ball), and delivery spread. Only run this against deployments you own or are authorized to test. This is a small smoke check, not a capacity benchmark.
+
+## AI authorship
+
+AI assistants wrote application code and documentation for this project. Review and test changes before relying on them in production.

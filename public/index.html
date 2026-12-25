@@ -7,30 +7,38 @@ h1{font-size:1rem;margin:0}#runs{font:800 3.5rem/1.1 'Arial Narrow',system-ui;fo
 #over span{display:inline-grid;place-items:center;width:2rem;height:2rem;margin-right:4px;border-radius:50%;border:2px solid #fff8}
 #over .big{background:var(--hot);color:#13233d}
 main{display:grid;gap:12px;padding:12px;max-width:1000px;margin:auto;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
-section{background:var(--card);padding:12px;border-radius:8px}h2{font-size:1.05rem;margin:0 0 8px}
+section{min-width:0;background:var(--card);padding:12px;border-radius:8px}h2{font-size:1.05rem;margin:0 0 8px}
 ul,ol{margin:0;padding-left:20px;max-height:320px;overflow:auto;overflow-wrap:anywhere}
-input,button{font:inherit;padding:10px;border-radius:6px;border:1px solid #8a99b3;max-width:100%}button{cursor:pointer}
-form{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}form input{flex:1}
+input,button{font:inherit;padding:10px;border-radius:6px;border:1px solid #8a99b3;max-width:100%}button{cursor:pointer;min-height:44px}
+form{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}form input{flex:1;min-width:0}
 :focus-visible{outline:3px solid var(--hot)}
+.skip-link{position:absolute;left:-10000px;top:8px;background:var(--card);color:var(--ink);padding:8px;z-index:2}
+.skip-link:focus{left:8px}
+@media(max-width:480px){header{position:static;padding:12px}#runs{font-size:clamp(2.5rem,12vw,3.5rem)}main{grid-template-columns:minmax(0,1fr);padding:10px}section{padding:10px}}
 </style>
 <header><h1 id="team">Loading match…</h1><div aria-live="polite"><div id="runs">–</div><div id="meta"></div></div><div id="over" aria-label="This over"></div><div id="net" role="status">Connecting…</div></header>
+<a class="skip-link" href="#content">Skip to match content</a>
 <p id="msg" role="alert" style="text-align:center;margin:8px"></p>
-<main>
-<section><h2>Ball by ball</h2><ol id="feed" reversed style="list-style:none;padding:0"><li id="nofeed">Waiting for the first ball.</li></ol></section>
-<section><h2 id="ph">Predict the next over</h2><div id="buckets"></div><h2 style="margin-top:12px">Leaderboard</h2><ol id="board"><li>No points yet. Make a prediction.</li></ol></section>
-<section><h2>Fan chat</h2><ul id="chat"></ul><form id="cf"><input aria-label="Chat message" maxlength="300" required placeholder="Cheer your team"><button>Send</button></form></section>
-<section><h2>Ask the match</h2><form id="af"><input aria-label="Question" maxlength="200" required placeholder="Who is the top scorer?"><button>Ask</button></form><p id="answer" aria-live="polite"></p></section>
-<section><h2>Log in or sign up</h2><form id="lf"><input name="name" aria-label="Name (sign up only)" placeholder="Name (to sign up)"><input name="email" type="email" aria-label="Email" placeholder="Email" required><input name="password" type="password" aria-label="Password" placeholder="Password" minlength="6" required><button value="login">Log in</button><button value="signup">Sign up</button></form></section>
+<main id="content">
+<section><h2>Ball by ball</h2><ol id="feed" aria-live="polite" aria-relevant="additions" reversed style="list-style:none;padding:0"><li id="nofeed">Connecting to live feed…</li></ol></section>
+<section><h2>Innings summaries</h2><div id="summaries" aria-live="polite"><p>Loading summaries…</p></div></section>
+<section><h2 id="ph">Predict the next over</h2><div id="buckets"></div><h2 style="margin-top:12px">Leaderboard</h2><ol id="board" aria-live="polite"><li>Loading leaderboard…</li></ol></section>
+<section><h2>Fan chat</h2><ul id="chat" aria-live="polite" aria-relevant="additions"><li>Loading chat…</li></ul><form id="cf"><input aria-label="Chat message" maxlength="300" required placeholder="Cheer your team"><button>Send</button></form></section>
+<section><h2>Ask the match</h2><form id="af"><input id="question" aria-label="Question" maxlength="200" required placeholder="Who is the top scorer?"><button>Ask</button><button id="voice" type="button" aria-label="Speak your question" aria-pressed="false" aria-describedby="voiceStatus">Use voice</button></form><p id="voiceStatus" role="status" aria-live="polite"></p><p id="answer" aria-live="polite"></p></section>
+<section><h2>Log in or sign up</h2><form id="lf"><input name="name" aria-label="Name (sign up only)" placeholder="Name (to sign up)"><input name="email" type="email" aria-label="Email" placeholder="Email" required><input name="password" type="password" aria-label="Password" placeholder="Password" minlength="6" required><button value="login">Log in</button><button value="signup">Sign up</button></form><p id="logged" hidden></p><button id="logout" type="button" hidden>Log out</button></section>
 </main>
 <script>
 const $ = s => document.querySelector(s), api = '/api/matches/demo/';
 let seq = 0, open, token = '', wait = 500;
+try { token = localStorage.getItem('krikbuzz.token') || ''; }
+catch { $('#msg').textContent = 'Saved login is unavailable in this browser. You can still log in.'; }
 const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 async function call(url, body) {
   try {
-    const r = await fetch(url, body ? { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: JSON.stringify(body) } : {});
+    const headers = token ? { Authorization: 'Bearer ' + token } : {};
+    const r = await fetch(url, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
     const d = await r.json();
-    if (!r.ok) throw Error(d.error);
+    if (!r.ok) { if (r.status === 401 && token) clearLogin(); throw Error(d.error); }
     $('#msg').textContent = ''; return d;
   } catch (e) { $('#msg').textContent = e.message || 'Network problem. Try again.'; }
 }
@@ -48,23 +56,45 @@ function ball(b) {
   const key = `${b.game}-${b.innings}-${b.over}`;
   if (key !== current) { current = key; $('#over').replaceChildren(); }
   const dot = el('span', mark); if (b.wicket || b.runs >= 4) dot.className = 'big'; $('#over').append(dot);
-  const label = `${b.over - 1}.${b.ball} [${mark}] `;
-  const li = el('li', label + (b.commentary || `${b.bowler} to ${b.batter}`));
-  li.id = 'b' + b.seq; li.dataset.p = label;
+  const li = el('li', `${b.over}.${b.ball} [${mark}] ${b.commentary || `${b.bowler} to ${b.batter}`}`);
+  li.id = 'b' + b.seq; li.dataset.p = `${b.over}.${b.ball} [${mark}] `;
   $('#feed').prepend(li); while ($('#feed').children.length > 60) $('#feed').lastChild.remove();
 }
 function say(c) { $('#chat').append(el('li', `${c.name}: ${c.text}`)); $('#chat').scrollTop = 1e9; }
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?matchId=demo&since=${seq}`);
   ws.onopen = () => { $('#net').textContent = 'Live'; wait = 500; };
+  ws.onerror = () => { $('#net').textContent = 'Connection problem. Reconnecting…'; };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.type === 'ball') { ball(m); if (m.view) show(m.view, m.open); }
-    if (m.type === 'state') { show(m.score, m.open); $('#chat').replaceChildren(); m.chat.forEach(say); if (!m.chat.length) $('#chat').replaceChildren(el('li', 'No messages yet. Start the chat.')); }
+    if (m.type === 'state') { show(m.score, m.open); $('#chat').replaceChildren(); m.chat.forEach(say); if (!m.chat.length) $('#chat').replaceChildren(el('li', 'No messages yet. Start the chat.')); if (!seq) $('#nofeed').textContent = 'Waiting for the first ball.'; }
     if (m.type === 'chat') say(m);
     if (m.type === 'commentary') { const li = $('#b' + m.seq); if (li) li.textContent = li.dataset.p + m.text; }
+    if (m.type === 'innings_summary') loadSummaries();
   };
   ws.onclose = () => { $('#net').textContent = 'Reconnecting…'; setTimeout(connect, wait); wait = Math.min(wait * 2, 8000); };
+}
+function renderSummaries(rows) {
+  const root = $('#summaries');
+  if (!rows.length) { root.replaceChildren(el('p', 'No completed innings yet.')); return; }
+  root.replaceChildren(...rows.map(summary => {
+    const article = document.createElement('article');
+    const heading = el('h3', `${summary.team} - ${summary.score} (${summary.overs} overs)`);
+    const list = document.createElement('ul');
+    for (const highlight of summary.highlights) {
+      const item = document.createElement('li');
+      item.append(el('strong', highlight.title), document.createTextNode(' ' + highlight.detail));
+      list.append(item);
+    }
+    article.append(heading, list);
+    return article;
+  }));
+}
+async function loadSummaries() {
+  const d = await call('/api/matches/demo/summaries');
+  if (d?.summaries) renderSummaries(d.summaries);
+  else $('#summaries').replaceChildren(el('p', 'Could not load summaries. Try refreshing the page.'));
 }
 for (const b of ['0-5', '6-10', '11+']) {
   const btn = el('button', b + ' runs');
@@ -72,9 +102,73 @@ for (const b of ['0-5', '6-10', '11+']) {
   $('#buckets').append(btn, ' ');
 }
 $('#cf').onsubmit = async e => { e.preventDefault(); const i = e.target[0]; if (await call(api + 'chat', { text: i.value })) i.value = ''; };
-$('#af').onsubmit = async e => { e.preventDefault(); $('#answer').textContent = 'Checking the scorebook…'; const d = await call(api + 'ask', { question: e.target[0].value }); $('#answer').textContent = d?.answer || ''; };
-$('#lf').onsubmit = async e => { e.preventDefault(); const d = await call('/api/auth/' + e.submitter.value, Object.fromEntries(new FormData(e.target))); if (d) { token = d.token; e.target.closest('section').replaceChildren(el('p', 'Logged in as ' + d.user.name)); } };
-async function board() { const d = await call(api + 'leaderboard'); if (d?.leaderboard.length) $('#board').replaceChildren(...d.leaderboard.map(r => el('li', `${r.name}: ${r.points}`))); }
+$('#af').onsubmit = async e => { e.preventDefault(); $('#answer').textContent = 'Checking the scorebook…'; const d = await call(api + 'ask', { question: e.target[0].value }); $('#answer').textContent = d?.answer || 'Could not get an answer. Please try again.'; };
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const voiceButton = $('#voice');
+if (!SpeechRecognition) {
+  voiceButton.hidden = true;
+} else {
+  let recognition;
+  try { recognition = new SpeechRecognition(); }
+  catch { voiceButton.hidden = true; $('#voiceStatus').textContent = 'Voice input is unavailable. You can type your question instead.'; }
+  if (recognition) {
+    recognition.lang = 'en-IN'; recognition.interimResults = false; recognition.maxAlternatives = 1;
+    voiceButton.onclick = () => {
+      $('#voiceStatus').textContent = 'Listening…';
+      try { recognition.start(); }
+      catch { $('#voiceStatus').textContent = 'Voice input is already starting. Please wait.'; }
+    };
+    recognition.onstart = () => { voiceButton.setAttribute('aria-pressed', 'true'); voiceButton.textContent = 'Listening…'; };
+    recognition.onresult = e => {
+      $('#question').value = e.results[0][0].transcript;
+      $('#question').focus();
+      $('#voiceStatus').textContent = 'Question captured. Review it or edit it before asking.';
+    };
+    recognition.onerror = e => {
+      $('#voiceStatus').textContent = e.error === 'not-allowed' || e.error === 'service-not-allowed'
+        ? 'Microphone access was denied. You can type your question instead.'
+        : e.error === 'no-speech' ? 'No speech detected. Try again or type your question.'
+        : e.error === 'audio-capture' ? 'No microphone was found. You can type your question instead.'
+        : e.error === 'network' ? 'Voice recognition needs a network connection. You can type your question instead.'
+        : 'Voice input failed. You can type your question instead.';
+    };
+    recognition.onend = () => {
+      voiceButton.setAttribute('aria-pressed', 'false'); voiceButton.textContent = 'Use voice';
+    };
+  }
+}
+function showUser(user) {
+  $('#lf').hidden = true; $('#logged').hidden = false; $('#logout').hidden = false;
+  $('#logged').textContent = `Logged in as ${user.name} (${user.role})`;
+}
+function clearLogin() {
+  token = '';
+  try { localStorage.removeItem('krikbuzz.token'); }
+  catch { $('#msg').textContent = 'Could not remove the saved login from this browser.'; }
+  $('#lf').hidden = false; $('#logged').hidden = true; $('#logout').hidden = true;
+}
+$('#lf').onsubmit = async e => {
+  e.preventDefault();
+  const d = await call('/api/auth/' + e.submitter.value, Object.fromEntries(new FormData(e.target)));
+  if (d) {
+    token = d.token; showUser(d.user);
+    try { localStorage.setItem('krikbuzz.token', token); }
+    catch { $('#msg').textContent = 'Logged in, but this browser could not save the login for refreshes.'; }
+  }
+};
+$('#logout').onclick = clearLogin;
+async function restoreLogin() {
+  if (!token) return;
+  const d = await call('/api/auth/me');
+  if (d) showUser(d.user);
+  else clearLogin();
+}
+async function board() {
+  const d = await call(api + 'leaderboard');
+  if (!d) { $('#board').replaceChildren(el('li', 'Could not load the leaderboard. Try again shortly.')); return; }
+  if (d.leaderboard.length) $('#board').replaceChildren(...d.leaderboard.map(r => el('li', `${r.name}: ${r.points}`)));
+  else $('#board').replaceChildren(el('li', 'No points yet. Make a prediction.'));
+}
 call('/api/matches').then(d => { seq = Math.max(0, (d?.matches[0].lastSeq || 0) - 30); connect(); });
-board(); setInterval(board, 10000);
+board(); loadSummaries(); restoreLogin(); setInterval(board, 10000);
 </script></html>

@@ -45,4 +45,28 @@ const scoreView = b => b && {
   overs: `${Math.floor(b.score.legal / 6)}.${b.score.legal % 6}`,
   runRate: b.score.legal ? +(b.score.runs * 6 / b.score.legal).toFixed(2) : 0, target: b.score.target
 };
-module.exports = { nextBall, openOver, points, scoreView, BUCKETS, TEAMS };
+function inningsHighlights(balls) {
+  if (!balls.length) throw new Error('Cannot summarize an empty innings');
+  const batters = {}, bowlers = {}, overs = {};
+  for (const b of balls) {
+    batters[b.batter] = (batters[b.batter] || 0) + b.runs;
+    if (b.wicket) bowlers[b.bowler] = (bowlers[b.bowler] || 0) + 1;
+    overs[b.over] = (overs[b.over] || 0) + b.total;
+  }
+  const firstBest = totals => Object.entries(totals).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+  const [batter, batterRuns] = firstBest(batters);
+  const [over, overRuns] = firstBest(overs);
+  const topBowler = Object.keys(bowlers).length ? firstBest(bowlers) : null;
+  const final = balls[balls.length - 1];
+  return {
+    game: final.game, innings: final.innings, team: final.team,
+    runs: final.score.runs, wickets: final.score.wickets,
+    overs: `${Math.floor(final.score.legal / 6)}.${final.score.legal % 6}`,
+    highlights: [
+      { key: 'top_scorer', player: batter, value: batterRuns },
+      { key: 'top_wicket_taker', player: topBowler?.[0] || null, value: topBowler?.[1] || 0 },
+      { key: 'highest_over', over: Number(over), value: overRuns }
+    ]
+  };
+}
+module.exports = { nextBall, openOver, points, scoreView, inningsHighlights, BUCKETS, TEAMS };
