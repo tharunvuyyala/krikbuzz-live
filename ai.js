@@ -126,9 +126,11 @@ function rules(q) {
   return m ? { intent: 'player_runs', player: m[2] } : { intent: 'unknown' };
 }
 async function classify(q) {
+  const grounded = rules(q);
+  if (grounded.intent !== 'unknown') return grounded;
   const t = await llm(`Map a question about the CURRENT match to JSON {"intent":one of ${INTENTS.join('|')},"player":string|null}. Use "unknown" for predictions, opinions, history, other matches, or any filter these intents cannot express (a specific innings, over, powerplay, bowler). JSON only.`, q);
   try { const j = JSON.parse(t.replace(/```json|```/g, '')); if (INTENTS.includes(j.intent)) return j; } catch {}
-  return rules(q);
+  return grounded;
 }
 const REFUSE = "I can't answer that from this match's data. Try the score, top scorer, top wicket-taker, a player's runs, target, sixes or fours.";
 function answer({ intent, player }, balls, view) {

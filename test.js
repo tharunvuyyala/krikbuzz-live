@@ -22,6 +22,28 @@ test('prediction points and grounding', () => {
   assert.deepEqual([4, 8, 12].map(r => C.points('0-5', r)), [10, 3, 0]);
   assert.equal(AI.rules('Who will win?').intent, 'unknown');
 });
+test('Ask uses exact supported question rules before LLM classification', async () => {
+  const originalFetch = global.fetch, originalEnv = { LLM_KEY: process.env.LLM_KEY, LLM_URL: process.env.LLM_URL, LLM_MODEL: process.env.LLM_MODEL };
+  process.env.LLM_KEY = 'test-key'; process.env.LLM_URL = 'https://llm.invalid'; process.env.LLM_MODEL = 'test';
+  let requests = 0;
+  global.fetch = async () => {
+    requests++;
+    return {
+      ok: true, headers: { get: () => null },
+      json: async () => ({ choices: [{ message: { content: '{"intent":"unknown"}' } }] })
+    };
+  };
+  try {
+    assert.equal((await AI.classify('Who is top scorer?')).intent, 'top_scorer');
+    assert.equal((await AI.classify('Who is the top scorer?')).intent, 'top_scorer');
+    assert.equal(requests, 0);
+  } finally {
+    global.fetch = originalFetch;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
 test('commentary batches validate every ball and expose retry timing', async () => {
   const originalFetch = global.fetch, originalEnv = { LLM_KEY: process.env.LLM_KEY, LLM_URL: process.env.LLM_URL, LLM_MODEL: process.env.LLM_MODEL };
   process.env.LLM_KEY = 'test-key'; process.env.LLM_URL = 'https://llm.invalid'; process.env.LLM_MODEL = 'test';
